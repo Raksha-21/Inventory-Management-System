@@ -1,0 +1,266 @@
+<!-- frontend.html -->
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Inventory Management - Demo UI</title>
+  <style>
+    body{font-family:Arial,Helvetica,sans-serif;max-width:1000px;margin:auto;padding:18px}
+    nav button{margin-right:6px}
+    table{width:100%;border-collapse:collapse;margin-top:10px}
+    th,td{border:1px solid #ddd;padding:6px;text-align:left}
+    input,select,textarea,button{padding:6px;margin:6px 0;width:100%}
+    .hidden{display:none}
+  </style>
+</head>
+<body>
+  <h1>Inventory Management - Demo</h1>
+
+  <div id="login">
+    <h3>Login</h3>
+    <input id="username" placeholder="username" />
+    <input id="password" placeholder="password" type="password" />
+    <button onclick="login()">Login</button>
+    <p id="login-msg" style="color:red"></p>
+  </div>
+
+  <div id="app" class="hidden">
+    <nav>
+      <button onclick="show('products')">Products</button>
+      <button onclick="show('suppliers')">Suppliers</button>
+      <button onclick="show('purchase')">Create Purchase</button>
+      <button onclick="show('sale')">Create Sale</button>
+      <button onclick="show('reports')">Reports</button>
+      <button onclick="logout()">Logout</button>
+    </nav>
+
+    <div id="products" class="section hidden">
+      <h2>Products</h2>
+      <button onclick="showAddProduct()">Add Product</button>
+      <input id="prod-search" placeholder="search name or sku" oninput="fetchProducts()" />
+      <table><thead><tr><th>ID</th><th>Name</th><th>SKU</th><th>Stock</th><th>Actions</th></tr></thead>
+        <tbody id="products-tbody"></tbody>
+      </table>
+      <div id="product-form" class="hidden">
+        <h3>Add / Edit</h3>
+        <input id="p-id" type="hidden">
+        <input id="p-sku" placeholder="SKU (optional)">
+        <input id="p-name" placeholder="Name">
+        <input id="p-purchase" placeholder="Purchase price" type="number" step="0.01">
+        <input id="p-selling" placeholder="Selling price" type="number" step="0.01">
+        <input id="p-stock" placeholder="Stock quantity" type="number">
+        <input id="p-reorder" placeholder="Reorder level" type="number">
+        <button onclick="saveProduct()">Save</button>
+        <button onclick="hideProductForm()">Cancel</button>
+      </div>
+    </div>
+
+    <div id="suppliers" class="section hidden">
+      <h2>Suppliers</h2>
+      <button onclick="showAddSupplier()">Add Supplier</button>
+      <table><thead><tr><th>ID</th><th>Name</th><th>Contact</th></tr></thead>
+        <tbody id="suppliers-tbody"></tbody>
+      </table>
+      <div id="supplier-form" class="hidden">
+        <h3>Add Supplier</h3>
+        <input id="s-name" placeholder="Name">
+        <input id="s-contact" placeholder="Contact">
+        <button onclick="saveSupplier()">Save</button>
+        <button onclick="hideSupplierForm()">Cancel</button>
+      </div>
+    </div>
+
+    <div id="purchase" class="section hidden">
+      <h2>Create Purchase</h2>
+      <select id="purchase-supplier"></select>
+      <div id="purchase-items"></div>
+      <button onclick="addPurchaseItemRow()">Add item</button>
+      <button onclick="submitPurchase()">Submit Purchase</button>
+    </div>
+
+    <div id="sale" class="section hidden">
+      <h2>Create Sale</h2>
+      Customer: <input id="sale-customer" placeholder="Customer name (optional)">
+      <div id="sale-items"></div>
+      <button onclick="addSaleItemRow()">Add item</button>
+      <button onclick="submitSale()">Submit Sale</button>
+    </div>
+
+    <div id="reports" class="section hidden">
+      <h2>Reports</h2>
+      <button onclick="fetchLowStock()">Low stock</button>
+      <pre id="reports-output"></pre>
+    </div>
+  </div>
+
+<script>
+const API = 'http://localhost:3000/api';
+let TOKEN = null;
+let role = null;
+
+function setAuthHeader() { return { 'Authorization': 'Bearer ' + TOKEN, 'Content-Type':'application/json' } }
+
+async function login(){
+  const u = document.getElementById('username').value;
+  const p = document.getElementById('password').value;
+  const res = await fetch(API+ '/login', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({username:u,password:p}) });
+  if (!res.ok){ document.getElementById('login-msg').textContent = 'Login failed'; return; }
+  const data = await res.json();
+  TOKEN = data.token; role = data.role;
+  document.getElementById('login').classList.add('hidden');
+  document.getElementById('app').classList.remove('hidden');
+  show('products'); fetchProducts(); fetchSuppliers();
+}
+
+function logout(){
+  TOKEN = null; role = null;
+  document.getElementById('app').classList.add('hidden');
+  document.getElementById('login').classList.remove('hidden');
+}
+
+// UI helpers
+function show(id){
+  document.querySelectorAll('.section').forEach(s=>s.classList.add('hidden'));
+  document.getElementById(id).classList.remove('hidden');
+  if(id==='products') fetchProducts();
+  if(id==='suppliers') fetchSuppliers();
+  if(id==='purchase') { fetchSuppliers(); fetchProducts(); resetPurchaseForm(); }
+  if(id==='sale') { fetchProducts(); resetSaleForm(); }
+}
+async function fetchProducts(){
+  const q = document.getElementById('prod-search').value;
+  const res = await fetch(API + '/products' + (q?('?search='+encodeURIComponent(q)) : ''), { headers: { 'Authorization':'Bearer '+TOKEN }});
+  const rows = await res.json();
+  const tbody = document.getElementById('products-tbody'); tbody.innerHTML = '';
+  rows.forEach(r=>{
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${r.id}</td><td>${r.name}</td><td>${r.sku||''}</td><td>${r.stock_quantity}</td>
+      <td><button onclick="editProduct(${r.id})">Edit</button></td>`;
+    tbody.appendChild(tr);
+  });
+}
+
+function showAddProduct(){ document.getElementById('product-form').classList.remove('hidden'); }
+function hideProductForm(){ document.getElementById('product-form').classList.add('hidden'); clearProductForm(); }
+function clearProductForm(){ ['p-id','p-sku','p-name','p-purchase','p-selling','p-stock','p-reorder'].forEach(id=>document.getElementById(id).value=''); }
+async function saveProduct(){
+  const id = document.getElementById('p-id').value;
+  const body = {
+    sku: document.getElementById('p-sku').value,
+    name: document.getElementById('p-name').value,
+    purchase_price: parseFloat(document.getElementById('p-purchase').value||0),
+    selling_price: parseFloat(document.getElementById('p-selling').value||0),
+    stock_quantity: parseInt(document.getElementById('p-stock').value||0),
+    reorder_level: parseInt(document.getElementById('p-reorder').value||0)
+  };
+  const url = API + '/products' + (id?('/'+id) : '');
+  const method = id ? 'PUT' : 'POST';
+  const res = await fetch(url, { method, headers: setAuthHeader(), body: JSON.stringify(body) });
+  if (res.ok) { hideProductForm(); fetchProducts(); } else alert('Failed');
+}
+async function editProduct(id){
+  const res = await fetch(API + '/products/' + id, { headers: { 'Authorization':'Bearer '+TOKEN }});
+  const p = await res.json();
+  document.getElementById('p-id').value = p.id;
+  document.getElementById('p-sku').value = p.sku;
+  document.getElementById('p-name').value = p.name;
+  document.getElementById('p-purchase').value = p.purchase_price;
+  document.getElementById('p-selling').value = p.selling_price;
+  document.getElementById('p-stock').value = p.stock_quantity;
+  document.getElementById('p-reorder').value = p.reorder_level;
+  document.getElementById('product-form').classList.remove('hidden');
+}
+
+// Suppliers
+async function fetchSuppliers(){
+  const res = await fetch(API + '/suppliers', { headers: { 'Authorization':'Bearer '+TOKEN }});
+  const rows = await res.json();
+  const tbody = document.getElementById('suppliers-tbody'); tbody.innerHTML = '';
+  const sel = document.getElementById('purchase-supplier'); sel.innerHTML = '<option value="">-- Select Supplier --</option>';
+  rows.forEach(r=>{
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${r.id}</td><td>${r.name}</td><td>${r.contact_number||''}</td>`;
+    tbody.appendChild(tr);
+    sel.innerHTML += `<option value="${r.id}">${r.name}</option>`;
+  });
+}
+function showAddSupplier(){ document.getElementById('supplier-form').classList.remove('hidden'); }
+function hideSupplierForm(){ document.getElementById('supplier-form').classList.add('hidden'); }
+async function saveSupplier(){
+  const name = document.getElementById('s-name').value;
+  const contact = document.getElementById('s-contact').value;
+  const res = await fetch(API + '/suppliers', { method:'POST', headers:setAuthHeader(), body: JSON.stringify({ name, contact_number: contact })});
+  if (res.ok){ hideSupplierForm(); fetchSuppliers(); } else alert('Failed');
+}
+
+// Purchase UI
+function resetPurchaseForm(){ document.getElementById('purchase-items').innerHTML=''; addPurchaseItemRow(); }
+function addPurchaseItemRow(){
+  const div = document.createElement('div');
+  div.innerHTML = `<select class="p-prod"></select><input class="p-qty" placeholder="quantity" type="number"><input class="p-cost" placeholder="cost price" type="number" step="0.01"><button onclick="this.parentNode.remove()">Remove</button>`;
+  document.getElementById('purchase-items').appendChild(div);
+  populateProductSelects();
+}
+async function populateProductSelects(){
+  const res = await fetch(API + '/products', { headers: { 'Authorization':'Bearer '+TOKEN }});
+  const products = await res.json();
+  document.querySelectorAll('.p-prod').forEach(sel=>{
+    const cur = sel.value;
+    sel.innerHTML = products.map(p=>`<option value="${p.id}">${p.name} (stock:${p.stock_quantity})</option>`).join('');
+    if (cur) sel.value = cur;
+  });
+}
+async function submitPurchase(){
+  const supplier_id = document.getElementById('purchase-supplier').value || null;
+  const items = Array.from(document.querySelectorAll('#purchase-items > div')).map(div=>{
+    return {
+      product_id: parseInt(div.querySelector('.p-prod').value),
+      quantity: parseInt(div.querySelector('.p-qty').value||0),
+      cost_price: parseFloat(div.querySelector('.p-cost').value||0)
+    };
+  }).filter(i=>i.product_id && i.quantity>0);
+  if(items.length===0){ alert('add items'); return; }
+  const res = await fetch(API + '/purchases', { method:'POST', headers:setAuthHeader(), body: JSON.stringify({ supplier_id, items })});
+  const data = await res.json();
+  if (res.ok) { alert('Purchase created: ' + JSON.stringify(data)); show('products'); fetchProducts(); } else alert('Error: ' + data.error);
+}
+
+// Sale UI
+function resetSaleForm(){ document.getElementById('sale-items').innerHTML=''; addSaleItemRow(); }
+function addSaleItemRow(){
+  const div = document.createElement('div');
+  div.innerHTML = `<select class="s-prod"></select><input class="s-qty" placeholder="quantity" type="number"><input class="s-price" placeholder="selling price" type="number" step="0.01"><button onclick="this.parentNode.remove()">Remove</button>`;
+  document.getElementById('sale-items').appendChild(div);
+  populateSaleProductSelects();
+}
+async function populateSaleProductSelects(){
+  const res = await fetch(API + '/products', { headers: { 'Authorization':'Bearer '+TOKEN }});
+  const products = await res.json();
+  document.querySelectorAll('.s-prod').forEach(sel=>{
+    sel.innerHTML = products.map(p=>`<option value="${p.id}">${p.name} (stock:${p.stock_quantity})</option>`).join('');
+  });
+}
+async function submitSale(){
+  const customer_name = document.getElementById('sale-customer').value||null;
+  const items = Array.from(document.querySelectorAll('#sale-items > div')).map(div=>{
+    return {
+      product_id: parseInt(div.querySelector('.s-prod').value),
+      quantity: parseInt(div.querySelector('.s-qty').value||0),
+      selling_price: parseFloat(div.querySelector('.s-price').value||0)
+    };
+  }).filter(i=>i.product_id && i.quantity>0);
+  if(items.length===0){ alert('add items'); return; }
+  const res = await fetch(API + '/sales', { method:'POST', headers:setAuthHeader(), body: JSON.stringify({ customer_name, items })});
+  const data = await res.json();
+  if (res.ok) { alert('Sale created: ' + JSON.stringify(data)); show('products'); fetchProducts(); } else alert('Error: ' + data.error);
+}
+
+// Reports
+async function fetchLowStock(){
+  const res = await fetch(API + '/reports/low-stock', { headers: { 'Authorization':'Bearer '+TOKEN }});
+  const data = await res.json();
+  document.getElementById('reports-output').textContent = JSON.stringify(data, null, 2);
+}
+</script>
+</body>
+</html>
