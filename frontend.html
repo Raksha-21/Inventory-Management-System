@@ -1,265 +1,383 @@
-<!-- frontend.html -->
 <!doctype html>
 <html>
 <head>
-  <meta charset="utf-8">
-  <title>Inventory Management - Demo UI</title>
-  <style>
-    body{font-family:Arial,Helvetica,sans-serif;max-width:1000px;margin:auto;padding:18px}
-    nav button{margin-right:6px}
-    table{width:100%;border-collapse:collapse;margin-top:10px}
-    th,td{border:1px solid #ddd;padding:6px;text-align:left}
-    input,select,textarea,button{padding:6px;margin:6px 0;width:100%}
-    .hidden{display:none}
-  </style>
+<meta charset="utf-8">
+<title>Inventory Management System</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
+<style>
+body { font-family: Arial, Helvetica, sans-serif; max-width:1200px; margin:auto; padding:20px; background:#f0f4f8; color:#333;}
+h1,h2,h3{ color:#0d47a1; }
+input, select, button{ padding:8px; margin:6px 0; width:100%; border-radius:4px; border:1px solid #ccc; }
+button{ cursor:pointer; background:#0d47a1; color:white; border:none; transition:0.3s; }
+button:hover{ background:#1565c0;}
+.hidden{ display:none;}
+.dashboard{ display:flex; gap:20px; flex-wrap:wrap; margin-bottom:20px;}
+.dash-card{ background:white; flex:1 1 180px; padding:30px 20px; border-radius:8px; box-shadow:0 4px 10px rgba(0,0,0,0.1); text-align:center; cursor:pointer; transition:0.3s;}
+.dash-card:hover{ box-shadow:0 6px 15px rgba(0,0,0,0.2); transform:translateY(-2px);}
+.dash-card i{ font-size:30px; color:#0d47a1; margin-bottom:10px;}
+.dash-card h3{ margin:0; color:#0d47a1;}
+.section-card{ background:white; padding:20px; border-radius:8px; box-shadow:0 4px 12px rgba(0,0,0,0.1); margin-bottom:20px;}
+table{ width:100%; border-collapse:collapse; margin-top:10px;}
+th,td{ border:1px solid #ddd; padding:10px; text-align:left;}
+th{ background:#0d47a1; color:white;}
+#login{ max-width:400px; margin:auto; background:white; padding:30px; border-radius:8px; box-shadow:0 4px 10px rgba(0,0,0,0.1);}
+</style>
 </head>
 <body>
-  <h1>Inventory Management - Demo</h1>
+<h1>Inventory Management System</h1>
 
-  <div id="login">
-    <h3>Login</h3>
-    <input id="username" placeholder="username" />
-    <input id="password" placeholder="password" type="password" />
-    <button onclick="login()">Login</button>
-    <p id="login-msg" style="color:red"></p>
+<!-- Login -->
+<div id="login">
+  <h3>Login</h3>
+  <input id="username" placeholder="Username">
+  <input id="password" type="password" placeholder="Password">
+  <button onclick="login()">Login</button>
+  <p id="login-msg" style="color:red;"></p>
+</div>
+
+<!-- App -->
+<div id="app" class="hidden">
+  <!-- Dashboard -->
+  <div class="dashboard">
+    <div class="dash-card" onclick="show('products')"><i class="fa-solid fa-box"></i><h3>Products</h3></div>
+    <div class="dash-card" id="suppliers-dash" onclick="show('suppliers')"><i class="fa-solid fa-truck"></i><h3>Suppliers</h3></div>
+    <div class="dash-card" onclick="show('purchase_order')"><i class="fa-solid fa-cart-plus"></i><h3>Orders</h3></div>
+    <div class="dash-card" id="sales-dash" onclick="show('sales')"><i class="fa-solid fa-chart-line"></i><h3>Sales</h3></div>
+    <div class="dash-card" onclick="show('bill')"><i class="fa-solid fa-file-invoice-dollar"></i><h3>Bill</h3></div>
+    <div class="dash-card" onclick="logout()"><i class="fa-solid fa-right-from-bracket"></i><h3>Logout</h3></div>
   </div>
 
-  <div id="app" class="hidden">
-    <nav>
-      <button onclick="show('products')">Products</button>
-      <button onclick="show('suppliers')">Suppliers</button>
-      <button onclick="show('purchase')">Create Purchase</button>
-      <button onclick="show('sale')">Create Sale</button>
-      <button onclick="show('reports')">Reports</button>
-      <button onclick="logout()">Logout</button>
-    </nav>
+  <!-- Products Section -->
+  <div id="products" class="section hidden section-card">
+    <h2>Products</h2>
+    <button onclick="showAddProductForm()" id="add-product-btn" class="hidden">Add Product</button>
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Name</th>
+          <th>Price</th>
+          <th id="admin-th" style="display:none;">Stock</th>
+          <th id="action-th" style="display:none;">Action</th>
+        </tr>
+      </thead>
+      <tbody id="products-tbody"></tbody>
+    </table>
+  </div>
 
-    <div id="products" class="section hidden">
-      <h2>Products</h2>
-      <button onclick="showAddProduct()">Add Product</button>
-      <input id="prod-search" placeholder="search name or sku" oninput="fetchProducts()" />
-      <table><thead><tr><th>ID</th><th>Name</th><th>SKU</th><th>Stock</th><th>Actions</th></tr></thead>
-        <tbody id="products-tbody"></tbody>
-      </table>
-      <div id="product-form" class="hidden">
-        <h3>Add / Edit</h3>
-        <input id="p-id" type="hidden">
-        <input id="p-sku" placeholder="SKU (optional)">
-        <input id="p-name" placeholder="Name">
-        <input id="p-purchase" placeholder="Purchase price" type="number" step="0.01">
-        <input id="p-selling" placeholder="Selling price" type="number" step="0.01">
-        <input id="p-stock" placeholder="Stock quantity" type="number">
-        <input id="p-reorder" placeholder="Reorder level" type="number">
-        <button onclick="saveProduct()">Save</button>
-        <button onclick="hideProductForm()">Cancel</button>
-      </div>
-    </div>
-
-    <div id="suppliers" class="section hidden">
-      <h2>Suppliers</h2>
-      <button onclick="showAddSupplier()">Add Supplier</button>
-      <table><thead><tr><th>ID</th><th>Name</th><th>Contact</th></tr></thead>
-        <tbody id="suppliers-tbody"></tbody>
-      </table>
-      <div id="supplier-form" class="hidden">
-        <h3>Add Supplier</h3>
-        <input id="s-name" placeholder="Name">
-        <input id="s-contact" placeholder="Contact">
-        <button onclick="saveSupplier()">Save</button>
-        <button onclick="hideSupplierForm()">Cancel</button>
-      </div>
-    </div>
-
-    <div id="purchase" class="section hidden">
-      <h2>Create Purchase</h2>
-      <select id="purchase-supplier"></select>
-      <div id="purchase-items"></div>
-      <button onclick="addPurchaseItemRow()">Add item</button>
-      <button onclick="submitPurchase()">Submit Purchase</button>
-    </div>
-
-    <div id="sale" class="section hidden">
-      <h2>Create Sale</h2>
-      Customer: <input id="sale-customer" placeholder="Customer name (optional)">
-      <div id="sale-items"></div>
-      <button onclick="addSaleItemRow()">Add item</button>
-      <button onclick="submitSale()">Submit Sale</button>
-    </div>
-
-    <div id="reports" class="section hidden">
-      <h2>Reports</h2>
-      <button onclick="fetchLowStock()">Low stock</button>
-      <pre id="reports-output"></pre>
+  <!-- Suppliers Section -->
+  <div id="suppliers" class="section hidden section-card">
+    <h2>Suppliers</h2>
+    <button onclick="showAddSupplier()" id="add-supplier-btn">Add Supplier</button>
+    <table>
+      <thead>
+        <tr><th>Supplier ID</th><th>Name</th><th>Contact</th><th>Price</th><th>Action</th></tr>
+      </thead>
+      <tbody id="suppliers-tbody"></tbody>
+    </table>
+    <div id="supplier-form" class="hidden section-card">
+      <h3>Add Supplier</h3>
+      <input id="s-name" placeholder="Name">
+      <input id="s-contact" placeholder="Contact">
+      <input id="s-price" placeholder="Price">
+      <button onclick="saveSupplier()">Save</button>
+      <button onclick="hideSupplierForm()">Cancel</button>
     </div>
   </div>
+
+  <!-- Orders Section -->
+  <div id="purchase_order" class="section hidden section-card">
+    <h2>Create Order</h2>
+    <label>Product</label>
+    <select id="po-product-id"></select>
+    <input id="po-qty" type="number" min="1" placeholder="Quantity">
+    <button onclick="submitPurchaseOrder()">Submit Order</button>
+
+    <h3>Orders</h3>
+    <table>
+      <thead>
+        <tr><th>Order ID</th><th>Product</th><th>Qty</th><th>Date</th></tr>
+      </thead>
+      <tbody id="po-tbody"></tbody>
+    </table>
+  </div>
+
+  <!-- Sales Section -->
+  <div id="sales" class="section hidden section-card">
+    <h2>Sales</h2>
+    <div id="sales-form" class="section-card" style="margin-bottom:20px;">
+      <h3>Add Sale</h3>
+      <label>Product</label>
+      <select id="sale-product-id" onchange="updateSalePrice()"></select>
+      <input id="sale-qty" type="number" min="1" placeholder="Quantity" oninput="updateSaleTotal()">
+      <input id="sale-price" type="number" placeholder="Selling Price per Unit" oninput="updateSaleTotal()">
+      <input id="sale-total" type="number" placeholder="Total Amount" readonly>
+      <button onclick="addSale()">Add Sale</button>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Sale ID</th>
+          <th>Product ID</th>
+          <th>Product Name</th>
+          <th>Quantity</th>
+          <th>Selling Price</th>
+          <th>Total Amount</th>
+        </tr>
+      </thead>
+      <tbody id="sales-tbody"></tbody>
+    </table>
+  </div>
+
+  <!-- Bill Section -->
+  <div id="bill" class="section hidden section-card">
+    <h2>Bill</h2>
+    <button onclick="generateBill()">Generate Bill</button>
+    <button onclick="downloadBillPDF()">Download PDF</button>
+    <div id="bill-table"></div>
+  </div>
+</div>
 
 <script>
-const API = 'http://localhost:3000/api';
-let TOKEN = null;
-let role = null;
+const API="http://localhost:3000";
+let role=null, currentUser=null;
+let products=[], suppliers=[], purchaseOrders=[], sales=[];
 
-function setAuthHeader() { return { 'Authorization': 'Bearer ' + TOKEN, 'Content-Type':'application/json' } }
-
+// --- AUTH ---
 async function login(){
-  const u = document.getElementById('username').value;
-  const p = document.getElementById('password').value;
-  const res = await fetch(API+ '/login', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({username:u,password:p}) });
-  if (!res.ok){ document.getElementById('login-msg').textContent = 'Login failed'; return; }
-  const data = await res.json();
-  TOKEN = data.token; role = data.role;
-  document.getElementById('login').classList.add('hidden');
-  document.getElementById('app').classList.remove('hidden');
-  show('products'); fetchProducts(); fetchSuppliers();
+  const username=document.getElementById('username').value.trim();
+  const password=document.getElementById('password').value.trim();
+  try{
+    const res=await fetch(API+'/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})});
+    const data=await res.json();
+    if(res.ok){
+      role=data.role; currentUser=data.user_id;
+      document.getElementById('login').classList.add('hidden');
+      document.getElementById('app').classList.remove('hidden');
+      document.getElementById('admin-th').style.display=(role==='ADMIN')?'':'none';
+      document.getElementById('action-th').style.display=(role==='ADMIN')?'':'none';
+      document.getElementById('suppliers-dash').style.display=(role==='ADMIN')?'flex':'none';
+      document.getElementById('sales-dash').style.display=(role==='ADMIN')?'flex':'none';
+      document.getElementById('add-product-btn').style.display=(role==='ADMIN')?'block':'none';
+      document.getElementById('add-supplier-btn').style.display=(role==='ADMIN')?'block':'none';
+      show('products'); loadAllData();
+    } else { document.getElementById('login-msg').textContent=data.error; }
+  } catch(e){ console.error(e); alert("Server error"); }
 }
 
 function logout(){
-  TOKEN = null; role = null;
+  role=null; currentUser=null;
   document.getElementById('app').classList.add('hidden');
   document.getElementById('login').classList.remove('hidden');
 }
 
-// UI helpers
+// --- LOAD DATA ---
+async function loadAllData(){
+  products=await (await fetch(API+'/products')).json();
+  suppliers=await (await fetch(API+'/suppliers')).json();
+  purchaseOrders=await (await fetch(API+'/purchase_orders')).json();
+  sales=await (await fetch(API+'/sales')).json();
+  renderProducts(); renderSuppliers(); renderPurchaseOrders(); renderSales();
+  populateProductDropdown(); populateSalesDropdown();
+}
+
+// --- SHOW ---
 function show(id){
   document.querySelectorAll('.section').forEach(s=>s.classList.add('hidden'));
   document.getElementById(id).classList.remove('hidden');
-  if(id==='products') fetchProducts();
-  if(id==='suppliers') fetchSuppliers();
-  if(id==='purchase') { fetchSuppliers(); fetchProducts(); resetPurchaseForm(); }
-  if(id==='sale') { fetchProducts(); resetSaleForm(); }
 }
-async function fetchProducts(){
-  const q = document.getElementById('prod-search').value;
-  const res = await fetch(API + '/products' + (q?('?search='+encodeURIComponent(q)) : ''), { headers: { 'Authorization':'Bearer '+TOKEN }});
-  const rows = await res.json();
-  const tbody = document.getElementById('products-tbody'); tbody.innerHTML = '';
-  rows.forEach(r=>{
-    const tr = document.createElement('tr');
-    tr.innerHTML = `<td>${r.id}</td><td>${r.name}</td><td>${r.sku||''}</td><td>${r.stock_quantity}</td>
-      <td><button onclick="editProduct(${r.id})">Edit</button></td>`;
-    tbody.appendChild(tr);
+
+// --- PRODUCTS ---
+function renderProducts(){
+  const tbody=document.getElementById('products-tbody'); tbody.innerHTML='';
+  products.forEach(p=>{
+    let row=`<tr><td>${p.product_id}</td><td>${p.name}</td><td>${p.selling}</td>`;
+    if(role==='ADMIN'){
+      row+=`<td>${p.stock}</td>
+      <td><button onclick="editProduct(${p.product_id})">Edit</button> <button onclick="deleteProduct(${p.product_id})">Delete</button></td>`;
+    }
+    tbody.innerHTML+=row+'</tr>';
   });
 }
 
-function showAddProduct(){ document.getElementById('product-form').classList.remove('hidden'); }
-function hideProductForm(){ document.getElementById('product-form').classList.add('hidden'); clearProductForm(); }
-function clearProductForm(){ ['p-id','p-sku','p-name','p-purchase','p-selling','p-stock','p-reorder'].forEach(id=>document.getElementById(id).value=''); }
+function showAddProductForm(){
+  if(document.getElementById('product-form')) return;
+  const html=`<div id="product-form" class="section-card">
+    <h3>Add Product</h3>
+    <input id="p-name" placeholder="Name">
+    <input id="p-selling" placeholder="Selling Price">
+    <input id="p-stock" placeholder="Stock">
+    <input id="p-purchase" placeholder="Purchase Price">
+    <input id="p-reorder" placeholder="Reorder Level">
+    <button onclick="saveProduct()">Save</button>
+    <button onclick="hideProductForm()">Cancel</button>
+  </div>`;
+  document.getElementById('products').insertAdjacentHTML('afterbegin',html);
+}
+
+function hideProductForm(){ const f=document.getElementById('product-form'); if(f) f.remove(); }
+
 async function saveProduct(){
-  const id = document.getElementById('p-id').value;
-  const body = {
-    sku: document.getElementById('p-sku').value,
-    name: document.getElementById('p-name').value,
-    purchase_price: parseFloat(document.getElementById('p-purchase').value||0),
-    selling_price: parseFloat(document.getElementById('p-selling').value||0),
-    stock_quantity: parseInt(document.getElementById('p-stock').value||0),
-    reorder_level: parseInt(document.getElementById('p-reorder').value||0)
-  };
-  const url = API + '/products' + (id?('/'+id) : '');
-  const method = id ? 'PUT' : 'POST';
-  const res = await fetch(url, { method, headers: setAuthHeader(), body: JSON.stringify(body) });
-  if (res.ok) { hideProductForm(); fetchProducts(); } else alert('Failed');
-}
-async function editProduct(id){
-  const res = await fetch(API + '/products/' + id, { headers: { 'Authorization':'Bearer '+TOKEN }});
-  const p = await res.json();
-  document.getElementById('p-id').value = p.id;
-  document.getElementById('p-sku').value = p.sku;
-  document.getElementById('p-name').value = p.name;
-  document.getElementById('p-purchase').value = p.purchase_price;
-  document.getElementById('p-selling').value = p.selling_price;
-  document.getElementById('p-stock').value = p.stock_quantity;
-  document.getElementById('p-reorder').value = p.reorder_level;
-  document.getElementById('product-form').classList.remove('hidden');
+  const name=document.getElementById('p-name').value.trim();
+  const selling=parseFloat(document.getElementById('p-selling').value);
+  const stock=parseInt(document.getElementById('p-stock').value);
+  const purchase=parseFloat(document.getElementById('p-purchase').value);
+  const reorder=parseInt(document.getElementById('p-reorder').value);
+  if(!name||isNaN(selling)||isNaN(stock)) return alert("Fill all fields");
+  await fetch(API+'/products',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,selling,stock,purchase,reorder})});
+  hideProductForm(); loadAllData();
 }
 
-// Suppliers
-async function fetchSuppliers(){
-  const res = await fetch(API + '/suppliers', { headers: { 'Authorization':'Bearer '+TOKEN }});
-  const rows = await res.json();
-  const tbody = document.getElementById('suppliers-tbody'); tbody.innerHTML = '';
-  const sel = document.getElementById('purchase-supplier'); sel.innerHTML = '<option value="">-- Select Supplier --</option>';
-  rows.forEach(r=>{
-    const tr = document.createElement('tr');
-    tr.innerHTML = `<td>${r.id}</td><td>${r.name}</td><td>${r.contact_number||''}</td>`;
-    tbody.appendChild(tr);
-    sel.innerHTML += `<option value="${r.id}">${r.name}</option>`;
+async function editProduct(id){
+  const p=products.find(x=>x.product_id===id);
+  if(!p) return;
+  const html=`<div id="product-form" class="section-card">
+    <h3>Edit Product</h3>
+    <input id="p-name" value="${p.name}">
+    <input id="p-selling" value="${p.selling}">
+    <input id="p-stock" value="${p.stock}">
+    <input id="p-purchase" value="${p.purchase}">
+    <input id="p-reorder" value="${p.reorder}">
+    <button onclick="updateProduct(${p.product_id})">Update</button>
+    <button onclick="hideProductForm()">Cancel</button>
+  </div>`;
+  document.getElementById('products').insertAdjacentHTML('afterbegin',html);
+}
+
+async function updateProduct(id){
+  const name=document.getElementById('p-name').value.trim();
+  const selling=parseFloat(document.getElementById('p-selling').value);
+  const stock=parseInt(document.getElementById('p-stock').value);
+  const purchase=parseFloat(document.getElementById('p-purchase').value);
+  const reorder=parseInt(document.getElementById('p-reorder').value);
+  await fetch(API+`/products/${id}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,selling,stock,purchase,reorder})});
+  hideProductForm(); loadAllData();
+}
+
+async function deleteProduct(id){
+  if(!confirm("Are you sure?")) return;
+  await fetch(API+`/products/${id}`,{method:'DELETE'});
+  loadAllData();
+}
+
+// --- SUPPLIERS ---
+function renderSuppliers(){
+  const tbody=document.getElementById('suppliers-tbody'); tbody.innerHTML='';
+  suppliers.forEach(s=>{
+    tbody.innerHTML+=`<tr>
+      <td>${s.supplier_id}</td><td>${s.name}</td><td>${s.contact}</td><td>${s.price}</td>
+      <td><button onclick="editSupplier(${s.supplier_id})">Edit</button> <button onclick="deleteSupplier(${s.supplier_id})">Delete</button></td>
+    </tr>`;
   });
 }
+
 function showAddSupplier(){ document.getElementById('supplier-form').classList.remove('hidden'); }
 function hideSupplierForm(){ document.getElementById('supplier-form').classList.add('hidden'); }
+
 async function saveSupplier(){
-  const name = document.getElementById('s-name').value;
-  const contact = document.getElementById('s-contact').value;
-  const res = await fetch(API + '/suppliers', { method:'POST', headers:setAuthHeader(), body: JSON.stringify({ name, contact_number: contact })});
-  if (res.ok){ hideSupplierForm(); fetchSuppliers(); } else alert('Failed');
+  const name=document.getElementById('s-name').value.trim();
+  const contact=document.getElementById('s-contact').value.trim();
+  const price=parseFloat(document.getElementById('s-price').value);
+  if(!name||!contact||isNaN(price)) return alert("Fill all fields");
+  await fetch(API+'/suppliers',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,contact,price})});
+  hideSupplierForm(); loadAllData();
 }
 
-// Purchase UI
-function resetPurchaseForm(){ document.getElementById('purchase-items').innerHTML=''; addPurchaseItemRow(); }
-function addPurchaseItemRow(){
-  const div = document.createElement('div');
-  div.innerHTML = `<select class="p-prod"></select><input class="p-qty" placeholder="quantity" type="number"><input class="p-cost" placeholder="cost price" type="number" step="0.01"><button onclick="this.parentNode.remove()">Remove</button>`;
-  document.getElementById('purchase-items').appendChild(div);
-  populateProductSelects();
+async function editSupplier(id){
+  const s=suppliers.find(x=>x.supplier_id===id);
+  const name=prompt("Name:",s.name);
+  const contact=prompt("Contact:",s.contact);
+  const price=prompt("Price:",s.price);
+  await fetch(API+`/suppliers/${id}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,contact,price})});
+  loadAllData();
 }
-async function populateProductSelects(){
-  const res = await fetch(API + '/products', { headers: { 'Authorization':'Bearer '+TOKEN }});
-  const products = await res.json();
-  document.querySelectorAll('.p-prod').forEach(sel=>{
-    const cur = sel.value;
-    sel.innerHTML = products.map(p=>`<option value="${p.id}">${p.name} (stock:${p.stock_quantity})</option>`).join('');
-    if (cur) sel.value = cur;
+
+async function deleteSupplier(id){
+  if(!confirm("Are you sure?")) return;
+  await fetch(API+`/suppliers/${id}`,{method:'DELETE'});
+  loadAllData();
+}
+
+// --- PURCHASE ORDERS ---
+function populateProductDropdown(){
+  const sel=document.getElementById('po-product-id'); sel.innerHTML='<option value="">Select Product</option>';
+  products.forEach(p=> sel.innerHTML+=`<option value="${p.product_id}">${p.name}</option>`);
+}
+async function submitPurchaseOrder(){
+  const product_id=document.getElementById('po-product-id').value;
+  const quantity=parseInt(document.getElementById('po-qty').value);
+  if(!product_id||isNaN(quantity)) return alert("Select product and qty");
+  await fetch(API+'/purchase_orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({product_id,quantity})});
+  document.getElementById('po-qty').value=''; loadAllData();
+}
+function renderPurchaseOrders(){
+  const tbody=document.getElementById('po-tbody'); tbody.innerHTML='';
+  purchaseOrders.forEach(o=>{
+    const p=products.find(pr=>pr.product_id==o.product_id);
+    tbody.innerHTML+=`<tr><td>${o.order_id}</td><td>${p?.name||''}</td><td>${o.quantity}</td><td>${o.order_date}</td></tr>`;
   });
 }
-async function submitPurchase(){
-  const supplier_id = document.getElementById('purchase-supplier').value || null;
-  const items = Array.from(document.querySelectorAll('#purchase-items > div')).map(div=>{
-    return {
-      product_id: parseInt(div.querySelector('.p-prod').value),
-      quantity: parseInt(div.querySelector('.p-qty').value||0),
-      cost_price: parseFloat(div.querySelector('.p-cost').value||0)
-    };
-  }).filter(i=>i.product_id && i.quantity>0);
-  if(items.length===0){ alert('add items'); return; }
-  const res = await fetch(API + '/purchases', { method:'POST', headers:setAuthHeader(), body: JSON.stringify({ supplier_id, items })});
-  const data = await res.json();
-  if (res.ok) { alert('Purchase created: ' + JSON.stringify(data)); show('products'); fetchProducts(); } else alert('Error: ' + data.error);
-}
 
-// Sale UI
-function resetSaleForm(){ document.getElementById('sale-items').innerHTML=''; addSaleItemRow(); }
-function addSaleItemRow(){
-  const div = document.createElement('div');
-  div.innerHTML = `<select class="s-prod"></select><input class="s-qty" placeholder="quantity" type="number"><input class="s-price" placeholder="selling price" type="number" step="0.01"><button onclick="this.parentNode.remove()">Remove</button>`;
-  document.getElementById('sale-items').appendChild(div);
-  populateSaleProductSelects();
+// --- SALES ---
+function populateSalesDropdown(){
+  const sel=document.getElementById('sale-product-id'); sel.innerHTML='<option value="">Select Product</option>';
+  products.forEach(p=> sel.innerHTML+=`<option value="${p.product_id}" data-price="${p.selling}">${p.name}</option>`);
 }
-async function populateSaleProductSelects(){
-  const res = await fetch(API + '/products', { headers: { 'Authorization':'Bearer '+TOKEN }});
-  const products = await res.json();
-  document.querySelectorAll('.s-prod').forEach(sel=>{
-    sel.innerHTML = products.map(p=>`<option value="${p.id}">${p.name} (stock:${p.stock_quantity})</option>`).join('');
+function updateSalePrice(){
+  const sel=document.getElementById('sale-product-id');
+  const price=sel.options[sel.selectedIndex]?.dataset?.price||0;
+  document.getElementById('sale-price').value=price;
+  updateSaleTotal();
+}
+function updateSaleTotal(){
+  const qty=parseFloat(document.getElementById('sale-qty').value)||0;
+  const price=parseFloat(document.getElementById('sale-price').value)||0;
+  document.getElementById('sale-total').value=(qty*price).toFixed(2);
+}
+async function addSale(){
+  const product_id=document.getElementById('sale-product-id').value;
+  const quantity=parseInt(document.getElementById('sale-qty').value);
+  const selling=parseFloat(document.getElementById('sale-price').value);
+  if(!product_id||isNaN(quantity)||isNaN(selling)) return alert("Fill all fields");
+  await fetch(API+'/sales',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({product_id,quantity,selling})});
+  document.getElementById('sale-qty').value=''; document.getElementById('sale-total').value=''; loadAllData();
+}
+function renderSales(){
+  const tbody=document.getElementById('sales-tbody'); 
+  tbody.innerHTML='';
+  sales.forEach(s=>{
+    const p=products.find(pr=>pr.product_id==s.product_id);
+    const sellingPrice = parseFloat(s.selling).toFixed(2); // use sale's selling price
+    const totalAmount = (s.quantity * s.selling).toFixed(2);
+    tbody.innerHTML+=`<tr>
+      <td>${s.sale_id}</td>
+      <td>${s.product_id}</td>
+      <td>${p?.name||''}</td>
+      <td>${s.quantity}</td>
+      <td>${sellingPrice}</td>
+      <td>${totalAmount}</td>
+    </tr>`;
   });
 }
-async function submitSale(){
-  const customer_name = document.getElementById('sale-customer').value||null;
-  const items = Array.from(document.querySelectorAll('#sale-items > div')).map(div=>{
-    return {
-      product_id: parseInt(div.querySelector('.s-prod').value),
-      quantity: parseInt(div.querySelector('.s-qty').value||0),
-      selling_price: parseFloat(div.querySelector('.s-price').value||0)
-    };
-  }).filter(i=>i.product_id && i.quantity>0);
-  if(items.length===0){ alert('add items'); return; }
-  const res = await fetch(API + '/sales', { method:'POST', headers:setAuthHeader(), body: JSON.stringify({ customer_name, items })});
-  const data = await res.json();
-  if (res.ok) { alert('Sale created: ' + JSON.stringify(data)); show('products'); fetchProducts(); } else alert('Error: ' + data.error);
-}
 
-// Reports
-async function fetchLowStock(){
-  const res = await fetch(API + '/reports/low-stock', { headers: { 'Authorization':'Bearer '+TOKEN }});
-  const data = await res.json();
-  document.getElementById('reports-output').textContent = JSON.stringify(data, null, 2);
+// --- BILL ---
+function generateBill(){
+  let html='<table><tr><th>Sale ID</th><th>Product</th><th>Qty</th><th>Price</th><th>Total</th></tr>';
+  sales.forEach(s=>{
+    const p=products.find(pr=>pr.product_id==s.product_id);
+    html+=`<tr><td>${s.sale_id}</td><td>${p?.name||''}</td><td>${s.quantity}</td><td>${parseFloat(s.selling).toFixed(2)}</td><td>${(s.quantity*s.selling).toFixed(2)}</td></tr>`;
+  });
+  html+='</table>';
+  document.getElementById('bill-table').innerHTML=html;
+}
+function downloadBillPDF(){
+  const { jsPDF } = window.jspdf;
+  const doc=new jsPDF();
+  doc.autoTable({ html:'#bill-table table' });
+  doc.save('bill.pdf');
 }
 </script>
 </body>

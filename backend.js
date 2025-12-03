@@ -1,435 +1,179 @@
-// backend.js
-// Inventory Management System - Node + Express + SQLite
-// Run: npm init -y
-//       npm i express sqlite3 bcrypt jsonwebtoken body-parser cors
-//       node backend.js
-
 const express = require('express');
 const sqlite3 = require('sqlite3').verbose();
-const bcrypt = require('bcrypt');
-const jwt = require('jsonwebtoken');
 const bodyParser = require('body-parser');
 const cors = require('cors');
-
-const APP_PORT = 3000;
-const JWT_SECRET = 'replace_this_with_a_long_random_secret';
+const fs = require('fs');
 
 const app = express();
 app.use(cors());
 app.use(bodyParser.json());
 
-// Use file DB so data persists across restarts. Change ':memory:' to './inventory.db' to persist.
-const db = new sqlite3.Database('./inventory.db');
+const DB_FILE = 'inventory.db';
+const db = new sqlite3.Database(DB_FILE);
 
-// Helper: run async wrapper for db.run/get/all
-function runAsync(sql, params=[]) {
-  return new Promise((resolve, reject) =>
-    db.run(sql, params, function(err) { if (err) reject(err); else resolve(this); }));
-}
-function getAsync(sql, params=[]) {
-  return new Promise((resolve, reject) =>
-    db.get(sql, params, (err,row) => { if (err) reject(err); else resolve(row); }));
-}
-function allAsync(sql, params=[]) {
-  return new Promise((resolve, reject) =>
-    db.all(sql, params, (err,rows) => { if (err) reject(err); else resolve(rows); }));
-}
-
-// Initialize DB schema
 db.serialize(() => {
-  // Users
-  db.run(`CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+db.run(`PRAGMA foreign_keys = ON;`);
+
+// --- Tables ---
+db.run(`CREATE TABLE IF NOT EXISTS Users (
+    user_id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT UNIQUE NOT NULL,
     password TEXT NOT NULL,
-    role TEXT CHECK(role IN ('ADMIN','STAFF')) NOT NULL DEFAULT 'STAFF',
-    email TEXT,
-    phone TEXT,
-    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    role TEXT NOT NULL CHECK(role IN ('ADMIN','USER'))
   )`);
 
-  // Categories (optional)
-  db.run(`CREATE TABLE IF NOT EXISTS categories (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT UNIQUE NOT NULL
-  )`);
-
-  // Suppliers
-  db.run(`CREATE TABLE IF NOT EXISTS suppliers (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+db.run(`CREATE TABLE IF NOT EXISTS Products (
+    product_id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
-    contact_number TEXT,
-    email TEXT,
-    address TEXT,
-    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    purchase REAL DEFAULT 0,
+    selling REAL DEFAULT 0,
+    stock INTEGER DEFAULT 0,
+    reorder INTEGER DEFAULT 0
   )`);
 
-  // Products
-  db.run(`CREATE TABLE IF NOT EXISTS products (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    sku TEXT UNIQUE,
+db.run(`CREATE TABLE IF NOT EXISTS Suppliers (
+    supplier_id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
-    category_id INTEGER,
-    supplier_id INTEGER,
-    description TEXT,
-    purchase_price REAL NOT NULL DEFAULT 0,
-    selling_price REAL NOT NULL DEFAULT 0,
-    stock_quantity INTEGER NOT NULL DEFAULT 0 CHECK(stock_quantity >= 0),
-    reorder_level INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY(category_id) REFERENCES categories(id),
-    FOREIGN KEY(supplier_id) REFERENCES suppliers(id)
+    contact TEXT,
+    price REAL DEFAULT 0
   )`);
 
-  // Purchases
-  db.run(`CREATE TABLE IF NOT EXISTS purchases (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    supplier_id INTEGER,
-    purchase_date TEXT DEFAULT CURRENT_TIMESTAMP,
-    total_amount REAL DEFAULT 0,
-    created_by INTEGER,
-    FOREIGN KEY(supplier_id) REFERENCES suppliers(id),
-    FOREIGN KEY(created_by) REFERENCES users(id)
-  )`);
-
-  db.run(`CREATE TABLE IF NOT EXISTS purchase_items (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    purchase_id INTEGER NOT NULL,
+db.run(`CREATE TABLE IF NOT EXISTS PurchaseOrders (
+    order_id INTEGER PRIMARY KEY AUTOINCREMENT,
     product_id INTEGER NOT NULL,
-    quantity INTEGER NOT NULL CHECK(quantity > 0),
-    cost_price REAL NOT NULL,
-    subtotal REAL NOT NULL,
-    FOREIGN KEY(purchase_id) REFERENCES purchases(id),
-    FOREIGN KEY(product_id) REFERENCES products(id)
+    supplier_id INTEGER,
+    quantity INTEGER,
+    order_date TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(product_id) REFERENCES Products(product_id),
+    FOREIGN KEY(supplier_id) REFERENCES Suppliers(supplier_id)
   )`);
 
-  // Sales
-  db.run(`CREATE TABLE IF NOT EXISTS sales (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    sale_date TEXT DEFAULT CURRENT_TIMESTAMP,
-    customer_name TEXT,
-    total_amount REAL DEFAULT 0,
-    created_by INTEGER,
-    FOREIGN KEY(created_by) REFERENCES users(id)
-  )`);
-
-  db.run(`CREATE TABLE IF NOT EXISTS sale_items (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    sale_id INTEGER NOT NULL,
+db.run(`CREATE TABLE IF NOT EXISTS Sales (
+    sale_id INTEGER PRIMARY KEY AUTOINCREMENT,
     product_id INTEGER NOT NULL,
-    quantity INTEGER NOT NULL CHECK(quantity > 0),
+    quantity INTEGER NOT NULL,
     selling_price REAL NOT NULL,
-    subtotal REAL NOT NULL,
-    FOREIGN KEY(sale_id) REFERENCES sales(id),
-    FOREIGN KEY(product_id) REFERENCES products(id)
+    sale_date TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(product_id) REFERENCES Products(product_id)
   )`);
 
-  // Bills / Payments (generic)
-  db.run(`CREATE TABLE IF NOT EXISTS bills (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    reference_type TEXT CHECK(reference_type IN ('PURCHASE','SALE')),
-    reference_id INTEGER,
-    amount REAL NOT NULL,
-    status TEXT CHECK(status IN ('PAID','UNPAID')) DEFAULT 'UNPAID',
-    payment_method TEXT,
-    payment_date TEXT,
-    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+db.run(`CREATE TABLE IF NOT EXISTS ProductAudit (
+    audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER,
+    old_stock INTEGER,
+    new_stock INTEGER,
+    change_time TEXT DEFAULT CURRENT_TIMESTAMP
   )`);
 
-  // Seed admin user if not exists
-  (async () => {
-    const admin = await getAsync(`SELECT * FROM users WHERE username = ?`, ['admin']);
-    if (!admin) {
-      const hash = await bcrypt.hash('admin123', 10);
-      await runAsync(`INSERT INTO users(username,password,role,email) VALUES(?,?,? , ?)`,
-                     ['admin', hash, 'ADMIN', 'admin@example.com']);
-      console.log('Seeded admin user: username=admin password=admin123');
-    }
-  })().catch(console.error);
+// --- Default Users ---
+db.get("SELECT * FROM Users WHERE username='admin'", (err,row) => {
+if(!row) db.run("INSERT INTO Users(username,password,role) VALUES ('admin','123','ADMIN')");
+});
+db.get("SELECT * FROM Users WHERE username='user'", (err,row) => {
+if(!row) db.run("INSERT INTO Users(username,password,role) VALUES ('user','123','USER')");
 });
 
-// -------------------- AUTH --------------------
+// --- Indexes ---
+db.run(`CREATE INDEX IF NOT EXISTS idx_po_product ON PurchaseOrders(product_id)`);
+db.run(`CREATE INDEX IF NOT EXISTS idx_sales_product ON Sales(product_id)`);
 
-function generateToken(user) {
-  return jwt.sign({ id: user.id, username: user.username, role: user.role }, JWT_SECRET, { expiresIn: '8h' });
-}
+// --- Triggers ---
+db.run(`CREATE TRIGGER IF NOT EXISTS trg_after_purchase_insert
+    AFTER INSERT ON PurchaseOrders
+    FOR EACH ROW
+    BEGIN
+      UPDATE Products SET stock = stock + NEW.quantity WHERE product_id = NEW.product_id;
+    END;`);
 
-function authenticateToken(req, res, next) {
-  const authHeader = req.headers['authorization'];
-  if (!authHeader) return res.status(401).json({ error: 'Missing Authorization header' });
-  const token = authHeader.split(' ')[1];
-  if (!token) return res.status(401).json({ error: 'Invalid auth header' });
-  jwt.verify(token, JWT_SECRET, (err, payload) => {
-    if (err) return res.status(403).json({ error: 'Invalid token' });
-    req.user = payload;
-    next();
-  });
-}
+db.run(`CREATE TRIGGER IF NOT EXISTS trg_after_sale_insert
+    AFTER INSERT ON Sales
+    FOR EACH ROW
+    BEGIN
+      UPDATE Products SET stock = stock - NEW.quantity WHERE product_id = NEW.product_id;
+    END;`);
 
-function authorizeRoles(...roles) {
-  return (req, res, next) => {
-    if (!roles.includes(req.user.role)) return res.status(403).json({ error: 'Forbidden' });
-    next();
-  };
-}
+db.run(`CREATE TRIGGER IF NOT EXISTS trg_product_update_audit
+    AFTER UPDATE ON Products
+    FOR EACH ROW
+    WHEN OLD.stock <> NEW.stock
+    BEGIN
+      INSERT INTO ProductAudit(product_id, old_stock, new_stock)
+      VALUES (OLD.product_id, OLD.stock, NEW.stock);
+    END;`);
 
-// Login
-app.post('/api/login', async (req, res) => {
-  try {
-    const { username, password } = req.body;
-    const user = await getAsync(`SELECT * FROM users WHERE username = ?`, [username]);
-    if (!user) return res.status(401).json({ error: 'Invalid credentials' });
-    const ok = await bcrypt.compare(password, user.password);
-    if (!ok) return res.status(401).json({ error: 'Invalid credentials' });
-    const token = generateToken(user);
-    res.json({ token, role: user.role, username: user.username });
-  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+// --- Views ---
+db.run(`CREATE VIEW IF NOT EXISTS vw_purchase_orders AS
+    SELECT po.order_id, po.product_id, p.name AS product_name,
+           po.supplier_id, s.name AS supplier_name, po.quantity, po.order_date
+    FROM PurchaseOrders po
+    LEFT JOIN Products p ON po.product_id = p.product_id
+    LEFT JOIN Suppliers s ON po.supplier_id = s.supplier_id
+  `);
+
+db.run(`CREATE VIEW IF NOT EXISTS vw_sales AS
+    SELECT s.sale_id, s.product_id, p.name AS product_name,
+           s.quantity, s.selling_price, (s.quantity * s.selling_price) AS total_amount, s.sale_date
+    FROM Sales s
+    JOIN Products p ON s.product_id = p.product_id
+  `);
+
 });
 
-// Register user (admin only)
-app.post('/api/users', authenticateToken, authorizeRoles('ADMIN'), async (req, res) => {
-  try {
-    const { username, password, role, email, phone } = req.body;
-    const hash = await bcrypt.hash(password, 10);
-    await runAsync(`INSERT INTO users(username,password,role,email,phone) VALUES(?,?,?,?,?)`,
-                   [username, hash, role || 'STAFF', email || null, phone || null]);
-    res.status(201).json({ created: true });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+// --- AUTH ---
+app.post('/login',(req,res)=>{
+const {username,password} = req.body;
+db.get("SELECT * FROM Users WHERE username=? AND password=?", [username,password], (err,row)=>{
+if(err) return res.status(500).json({error:err.message});
+if(row) return res.json({role:row.role, user_id:row.user_id});
+return res.status(401).json({error:"Invalid username or password"});
+});
 });
 
-// -------------------- PRODUCTS --------------------
-
-// Create product
-app.post('/api/products', authenticateToken, authorizeRoles('ADMIN','STAFF'), async (req, res) => {
-  try {
-    const { sku, name, category_id, supplier_id, description, purchase_price, selling_price, stock_quantity, reorder_level } = req.body;
-    await runAsync(`INSERT INTO products(sku,name,category_id,supplier_id,description,purchase_price,selling_price,stock_quantity,reorder_level,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, [sku||null, name, category_id||null, supplier_id||null, description||null, purchase_price||0, selling_price||0, stock_quantity||0, reorder_level||0]);
-    res.status(201).json({ created: true });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+// --- PRODUCTS ---
+app.get('/products',(req,res)=>db.all("SELECT * FROM Products",[],(e,r)=>res.json(r)));
+app.post('/products',(req,res)=>{
+const {name,purchase,selling,stock,reorder}=req.body;
+db.run("INSERT INTO Products(name,purchase,selling,stock,reorder) VALUES(?,?,?,?,?)",
+[name,purchase||0,selling||0,stock||0,reorder||0], function(err){
+if(err) return res.status(500).json({error:err.message});
+res.json({message:"Product added",product_id:this.lastID});
+});
 });
 
-// List products with optional search
-app.get('/api/products', authenticateToken, async (req, res) => {
-  try {
-    const { search } = req.query;
-    let sql = `SELECT p.*, c.name as category_name, s.name as supplier_name FROM products p
-               LEFT JOIN categories c ON p.category_id = c.id
-               LEFT JOIN suppliers s ON p.supplier_id = s.id`;
-    const params = [];
-    if (search) {
-      sql += ` WHERE p.name LIKE ? OR p.sku LIKE ? OR p.id = ?`;
-      params.push(`%${search}%`, `%${search}%`, search);
-    }
-    const rows = await allAsync(sql, params);
-    res.json(rows);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+// --- SUPPLIERS ---
+app.get('/suppliers',(req,res)=>db.all("SELECT * FROM Suppliers",[],(e,r)=>res.json(r)));
+app.post('/suppliers',(req,res)=>{
+const {name,contact,price}=req.body;
+db.run("INSERT INTO Suppliers(name,contact,price) VALUES(?,?,?)",[name,contact||'',price||0],function(err){
+if(err) return res.status(500).json({error:err.message});
+res.json({message:"Supplier added",supplier_id:this.lastID});
+});
 });
 
-// Get product by id
-app.get('/api/products/:id', authenticateToken, async (req, res) => {
-  try {
-    const id = req.params.id;
-    const row = await getAsync(`SELECT * FROM products WHERE id = ?`, [id]);
-    if (!row) return res.status(404).json({ error: 'Product not found' });
-    res.json(row);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+// --- PURCHASE ORDERS ---
+app.get('/purchase_orders',(req,res)=>{
+db.all(`SELECT * FROM vw_purchase_orders ORDER BY order_date DESC`,[],(e,r)=>res.json(r));
+});
+app.post('/purchase_orders',(req,res)=>{
+const {product_id,supplier_id,quantity}=req.body;
+if(!product_id||!quantity) return res.status(400).json({error:"product_id and quantity required"});
+db.run("INSERT INTO PurchaseOrders(product_id,supplier_id,quantity) VALUES(?,?,?)",[product_id,supplier_id||null,quantity],
+function(err){if(err) return res.status(500).json({error:err.message}); res.json({message:"Order added",order_id:this.lastID});});
 });
 
-// Update product
-app.put('/api/products/:id', authenticateToken, authorizeRoles('ADMIN','STAFF'), async (req, res) => {
-  try {
-    const id = req.params.id;
-    const { sku, name, category_id, supplier_id, description, purchase_price, selling_price, stock_quantity, reorder_level } = req.body;
-    await runAsync(`UPDATE products SET sku=?, name=?, category_id=?, supplier_id=?, description=?, purchase_price=?, selling_price=?, stock_quantity=?, reorder_level=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`,
-                   [sku||null, name, category_id||null, supplier_id||null, description||null, purchase_price||0, selling_price||0, stock_quantity||0, reorder_level||0, id]);
-    res.json({ updated: true });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+// --- SALES ---
+app.get('/sales',(req,res)=>db.all(`SELECT * FROM vw_sales`,[],(e,r)=>res.json(r)));
+app.post('/sales',(req,res)=>{
+const {product_id,quantity,selling_price}=req.body;
+if(!product_id||!quantity||!selling_price) return res.status(400).json({error:"product_id,quantity,selling_price required"});
+db.run("INSERT INTO Sales(product_id,quantity,selling_price) VALUES(?,?,?)",[product_id,quantity,selling_price],
+function(err){if(err) return res.status(500).json({error:err.message}); res.json({message:"Sale added",sale_id:this.lastID});});
 });
 
-// Delete product (admin only)
-app.delete('/api/products/:id', authenticateToken, authorizeRoles('ADMIN'), async (req, res) => {
-  try {
-    const id = req.params.id;
-    await runAsync(`DELETE FROM products WHERE id = ?`, [id]);
-    res.json({ deleted: true });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+// --- BACKUP ---
+app.get('/backup',(req,res)=>{
+const backup = `inventory_backup_${Date.now()}.db`;
+fs.copyFile(DB_FILE,backup,(err)=>{if(err) return res.status(500).json({error:err.message}); res.json({message:"Backup saved",file:backup});});
 });
 
-// -------------------- SUPPLIERS --------------------
-
-app.post('/api/suppliers', authenticateToken, authorizeRoles('ADMIN','STAFF'), async (req, res) => {
-  try {
-    const { name, contact_number, email, address } = req.body;
-    await runAsync(`INSERT INTO suppliers(name, contact_number, email, address) VALUES(?,?,?,?)`, [name, contact_number||null, email||null, address||null]);
-    res.status(201).json({ created: true });
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
-
-app.get('/api/suppliers', authenticateToken, async (req, res) => {
-  try {
-    const rows = await allAsync(`SELECT * FROM suppliers ORDER BY name`);
-    res.json(rows);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
-
-// -------------------- PURCHASES (transactional) --------------------
-
-// Create a purchase with items and update stock atomically
-app.post('/api/purchases', authenticateToken, authorizeRoles('ADMIN','STAFF'), async (req, res) => {
-  const { supplier_id, items } = req.body;
-  // items = [{ product_id, quantity, cost_price }]
-  if (!Array.isArray(items) || items.length === 0) return res.status(400).json({ error: 'Items required' });
-  try {
-    await runAsync('BEGIN TRANSACTION');
-    const purchaseRes = await runAsync(`INSERT INTO purchases(supplier_id,total_amount,created_by) VALUES(?,0,?)`, [supplier_id||null, req.user.id]);
-    const purchaseId = purchaseRes.lastID;
-    let total = 0;
-    for (const it of items) {
-      const qty = parseInt(it.quantity);
-      const cost = parseFloat(it.cost_price);
-      const subtotal = qty * cost;
-      total += subtotal;
-      await runAsync(`INSERT INTO purchase_items(purchase_id,product_id,quantity,cost_price,subtotal) VALUES(?,?,?,?,?)`, [purchaseId, it.product_id, qty, cost, subtotal]);
-      // increase stock
-      await runAsync(`UPDATE products SET stock_quantity = stock_quantity + ?, purchase_price = ?, updated_at=CURRENT_TIMESTAMP WHERE id = ?`, [qty, cost, it.product_id]);
-    }
-    await runAsync(`UPDATE purchases SET total_amount = ? WHERE id = ?`, [total, purchaseId]);
-    await runAsync('COMMIT');
-    res.status(201).json({ id: purchaseId, total });
-  } catch (err) {
-    await runAsync('ROLLBACK').catch(()=>{});
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// List purchases
-app.get('/api/purchases', authenticateToken, authorizeRoles('ADMIN','STAFF'), async (req, res) => {
-  try {
-    const rows = await allAsync(`SELECT p.*, s.name as supplier_name, u.username as created_by_name FROM purchases p
-      LEFT JOIN suppliers s ON p.supplier_id = s.id
-      LEFT JOIN users u ON p.created_by = u.id ORDER BY p.purchase_date DESC`);
-    res.json(rows);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
-
-// Get purchase items
-app.get('/api/purchases/:id/items', authenticateToken, authorizeTokenOrRole, async (req, res) => {
-  // helper to allow multiple access styles (defined below)
-  try {
-    const id = req.params.id;
-    const rows = await allAsync(`SELECT pi.*, pr.name as product_name FROM purchase_items pi JOIN products pr ON pi.product_id = pr.id WHERE pi.purchase_id = ?`, [id]);
-    res.json(rows);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
-
-// -------------------- SALES (transactional) --------------------
-
-// Create sale (check stock and reduce)
-app.post('/api/sales', authenticateToken, authorizeRoles('ADMIN','STAFF'), async (req, res) => {
-  const { customer_name, items } = req.body;
-  // items = [{ product_id, quantity, selling_price }]
-  if (!Array.isArray(items) || items.length === 0) return res.status(400).json({ error: 'Items required' });
-  try {
-    await runAsync('BEGIN TRANSACTION');
-    const saleRes = await runAsync(`INSERT INTO sales(customer_name,total_amount,created_by) VALUES(?,0,?)`, [customer_name||null, req.user.id]);
-    const saleId = saleRes.lastID;
-    let total = 0;
-    for (const it of items) {
-      const qty = parseInt(it.quantity);
-      const price = parseFloat(it.selling_price);
-      // check stock
-      const prod = await getAsync(`SELECT stock_quantity FROM products WHERE id = ?`, [it.product_id]);
-      if (!prod) throw new Error(`Product ${it.product_id} not found`);
-      if (prod.stock_quantity < qty) throw new Error(`Insufficient stock for product ${it.product_id}`);
-      const subtotal = qty * price;
-      total += subtotal;
-      await runAsync(`INSERT INTO sale_items(sale_id,product_id,quantity,selling_price,subtotal) VALUES(?,?,?,?,?)`, [saleId, it.product_id, qty, price, subtotal]);
-      // reduce stock
-      await runAsync(`UPDATE products SET stock_quantity = stock_quantity - ?, updated_at=CURRENT_TIMESTAMP WHERE id = ?`, [qty, it.product_id]);
-    }
-    await runAsync(`UPDATE sales SET total_amount = ? WHERE id = ?`, [total, saleId]);
-    await runAsync('COMMIT');
-    res.status(201).json({ id: saleId, total });
-  } catch (err) {
-    await runAsync('ROLLBACK').catch(()=>{});
-    res.status(400).json({ error: err.message });
-  }
-});
-
-// List sales
-app.get('/api/sales', authenticateToken, authorizeRoles('ADMIN','STAFF'), async (req, res) => {
-  try {
-    const rows = await allAsync(`SELECT s.*, u.username as created_by_name FROM sales s LEFT JOIN users u ON s.created_by = u.id ORDER BY s.sale_date DESC`);
-    res.json(rows);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
-
-// Get sale items
-app.get('/api/sales/:id/items', authenticateToken, async (req, res) => {
-  try {
-    const id = req.params.id;
-    const rows = await allAsync(`SELECT si.*, pr.name as product_name FROM sale_items si JOIN products pr ON si.product_id = pr.id WHERE si.sale_id = ?`, [id]);
-    res.json(rows);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
-
-// -------------------- BILLS --------------------
-
-app.post('/api/bills', authenticateToken, authorizeRoles('ADMIN','STAFF'), async (req, res) => {
-  try {
-    const { reference_type, reference_id, amount } = req.body;
-    await runAsync(`INSERT INTO bills(reference_type,reference_id,amount,status) VALUES(?,?,?,?)`, [reference_type, reference_id, amount, 'UNPAID']);
-    res.status(201).json({ created: true });
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
-
-app.get('/api/bills', authenticateToken, authorizeRoles('ADMIN','STAFF'), async (req, res) => {
-  try {
-    const rows = await allAsync(`SELECT * FROM bills ORDER BY created_at DESC`);
-    res.json(rows);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
-
-app.put('/api/bills/:id/pay', authenticateToken, authorizeRoles('ADMIN','STAFF'), async (req, res) => {
-  try {
-    const id = req.params.id;
-    const { payment_method } = req.body;
-    await runAsync(`UPDATE bills SET status='PAID', payment_method=?, payment_date=CURRENT_TIMESTAMP WHERE id = ?`, [payment_method||null, id]);
-    res.json({ paid: true });
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
-
-// -------------------- REPORTS --------------------
-
-app.get('/api/reports/low-stock', authenticateToken, authorizeRoles('ADMIN','STAFF'), async (req, res) => {
-  try {
-    const rows = await allAsync(`SELECT id,name,stock_quantity,reorder_level FROM products WHERE stock_quantity <= reorder_level ORDER BY stock_quantity ASC`);
-    res.json(rows);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
-
-app.get('/api/reports/summary', authenticateToken, authorizeRoles('ADMIN'), async (req, res) => {
-  try {
-    const totalProducts = (await getAsync(`SELECT COUNT(*) as c FROM products`)).c || 0;
-    const totalStockValueRow = await getAsync(`SELECT SUM(stock_quantity * purchase_price) as v FROM products`);
-    const totalStockValue = totalStockValueRow.v || 0;
-    const salesToday = (await getAsync(`SELECT COUNT(*) as c FROM sales WHERE sale_date LIKE ?`, [new Date().toISOString().slice(0,10) + '%'])).c || 0;
-    res.json({ totalProducts, totalStockValue, salesToday });
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
-
-// -------------------- UTILS --------------------
-
-// Simple middleware used earlier but referenced before definition
-async function authorizeTokenOrRole(req, res, next) { next(); } // placeholder
-
-// Start server
-app.listen(APP_PORT, () => {
-  console.log(`Inventory API running at http://localhost:${APP_PORT}`);
-});
+app.listen(3000,()=>console.log("Server running at [http://localhost:3000](http://localhost:3000)"));
